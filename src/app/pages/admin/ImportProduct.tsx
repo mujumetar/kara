@@ -7,6 +7,7 @@ import {
 import { toast } from "sonner";
 import API from "../../../api";
 import { Img, PriceBlock, btn, inr, inputCls, labelCls } from "../../components/shop";
+import { buildBookmarklet, decodePayload, takePendingPayload } from "./importPayload";
 
 /* ------------------------------------------------------------------ types */
 interface Draft {
@@ -32,6 +33,9 @@ const EMPTY: Draft = {
   category: "", subcategory: "", stock: "100", costPrice: "", mrp: "", marginPercent: 25, rehostImages: true,
 };
 
+const LIVE_SITE = (import.meta.env.VITE_SITE_URL as string | undefined) || "https://www.sndropshipping.com";
+const BOOKMARKLET_ORIGIN = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname) ? LIVE_SITE : window.location.origin;
+
 // Verified to return "Access Denied"/captcha to servers — these need the bookmarklet.
 const BLOCKING_SITES = [
   { host: "meesho.", name: "Meesho" },
@@ -43,21 +47,6 @@ const BLOCKING_SITES = [
 ];
 
 export const sellingPrice =(cost: number, margin: number) => Math.ceil(cost * (1 + margin / 100));
-
-/* ---------------------------------------------------- bookmarklet builder */
-function buildBookmarklet(origin: string) {
-  // Runs on the supplier's page in the admin's own browser, so bot-walls don't apply.
-  const code = `(function(){var d=document;function q(s){return Array.prototype.map.call(d.querySelectorAll(s),function(e){return e.outerHTML}).join('')}
-var h='<title>'+d.title.replace(/</g,'')+'</title>'+q('meta')+q('script[type="application/ld+json"]')+q('script#__NEXT_DATA__');
-var im=Array.prototype.filter.call(d.images,function(i){return i.naturalWidth>=300&&i.naturalHeight>=300}).map(function(i){return i.currentSrc||i.src}).slice(0,12);
-var h1=(d.querySelector('h1')||{}).innerText||'';
-var pr=(d.body.innerText.match(/\\u20B9\\s?[\\d,]+(\\.\\d+)?/g)||[]).slice(0,3).map(function(x){return x.replace(/[^\\d.]/g,'')});
-var w=window.open('${origin}/admin/import?via=bookmarklet','_blank');if(!w){alert('Please allow pop-ups for this site to import.');return}
-var m={type:'sn-import',url:location.href,html:h,images:im,h1:h1,price:pr[0]||'',mrp:pr[1]||''},n=0;
-var t=setInterval(function(){try{w.postMessage(m,'${origin}')}catch(e){}if(++n>60)clearInterval(t)},500);
-window.addEventListener('message',function(e){if(e.origin==='${origin}'&&e.data==='sn-import-ack')clearInterval(t)})})();`;
-  return "javascript:" + encodeURIComponent(code.replace(/\n/g, ""));
-}
 
 /* ------------------------------------------------------------- chip input */
 function ChipInput({ label, values, onChange, placeholder }: { label: string; values: string[]; onChange: (v: string[]) => void; placeholder: string }) {
@@ -121,7 +110,8 @@ export default function ImportProduct({ categories, onPublished }: { categories:
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setDraft((d) => ({ ...d, [k]: v }));
 
   // React strips javascript: hrefs, so set the bookmarklet link directly on the element.
-  useEffect(() => { bmRef.current?.setAttribute("href", buildBookmarklet(window.location.origin)); }, [step]);
+  // Always target the live store: Chrome blocks public sites (Meesho etc.) from opening localhost pages.
+  useEffect(() => { bmRef.current?.setAttribute("href", buildBookmarklet(BOOKMARKLET_ORIGIN)); }, [step]);
 
   const applyPreview = (data: any) => {
     if (data.marginMin) setLimits({ min: data.marginMin, max: data.marginMax });
@@ -169,20 +159,20 @@ export default function ImportProduct({ categories, onPublished }: { categories:
     }
   };
 
-  // Receive page data from the bookmarklet (it opens this page and posts to it)
-  const handledUrl = useRef("");
+  // Pick up product data the bookmarklet put in the URL (#sn=…, stashed at app start)
   useEffect(() => {
-    const onMsg = (e: MessageEvent) => {
-      const d = e.data;
-      if (!d || d.type !== "sn-import" || typeof d.url !== "string") return;
-      (e.source as Window | null)?.postMessage("sn-import-ack", e.origin === "null" ? "*" : e.origin);
-      if (handledUrl.current === d.url) return; // bookmarklet re-sends until it gets the ack
-      handledUrl.current = d.url;
-      setUrl(d.url);
-      runPreview({ url: d.url, html: String(d.html || "").slice(0, 3_000_000), images: d.images, h1: d.h1, price: d.price, mrp: d.mrp });
-    };
-    window.addEventListener("message", onMsg);
-    return () => window.removeEventListener("message", onMsg);
+    const pending = takePendingPayload();
+    if (!pending) return;
+    setFetching(true);
+    decodePayload(pending)
+      .then((d) => {
+        setUrl(d.url);
+        return runPreview({ url: d.url, html: d.html, images: d.images, h1: d.h1, price: d.price, mrp: d.mrp, sizes: d.sizes });
+      })
+      .catch(() => {
+        setFetching(false);
+        setNotice({ kind: "warn", text: "The bookmark's data couldn't be read. Re-install the “Import to store” bookmark from this page and try again." });
+      });
   }, []);
 
   const cost = Number(draft.costPrice) || 0;
@@ -285,7 +275,7 @@ export default function ImportProduct({ categories, onPublished }: { categories:
               <li>Open any product page — Meesho, Amazon, Flipkart, anywhere.</li>
               <li>Click <b>Import to store</b> in your bookmarks. This screen opens with everything filled in.</li>
             </ol>
-            <p className="text-xs text-slate-500 mt-3">On mobile, bookmarklets are awkward — paste the link here or use desktop.</p>
+            <p className="text-xs text-slate-500 mt-3">Opens your import screen on <b>{BOOKMARKLET_ORIGIN.replace(/^https?:\/\//, "")}</b>. On mobile, bookmarklets are awkward — paste the link here or use desktop.</p>
           </div>
         </div>
       )}
