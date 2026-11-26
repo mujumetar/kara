@@ -11,6 +11,9 @@ import ProductDetails from "./pages/ProductDetails";
 import AuthModal from "./components/AuthModal";
 import AdminPanel from "./pages/AdminPanel";
 import UserProfile from "./pages/UserProfile";
+import OrderDetails from "./pages/OrderDetails";
+import Seo from "./components/Seo";
+import { siteJsonLd } from "../lib/seoSchema.js";
 import {
   PageShell, ProductGrid, ProductGridSkeleton, TrustStrip, EmptyState, Img, btn, inr,
 } from "./components/shop";
@@ -132,6 +135,9 @@ function HomePage() {
 
   return (
     <PageShell>
+      <Seo title="sndropshipping — Trending fashion, home & gadgets at honest prices" path="/"
+        description="Shop trending kurtis, sarees, jewellery, home and lifestyle products online. Free delivery, cash on delivery and 7-day easy returns across India."
+        jsonLd={siteJsonLd()} />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6 space-y-8 sm:space-y-10">
         <HeroBanner />
         <TrustStrip />
@@ -223,6 +229,13 @@ function ProductsPage() {
 
   return (
     <PageShell>
+      <Seo
+        title={q ? `Search: ${q} | sndropshipping` : category ? `Buy ${category} online at best prices | sndropshipping` : "Shop all products online | sndropshipping"}
+        description={category
+          ? `Shop ${category} online at sndropshipping — free delivery, cash on delivery and easy returns across India.`
+          : "Browse every product at sndropshipping — free delivery, cash on delivery and 7-day returns across India."}
+        path={category ? `/products?category=${encodeURIComponent(category)}` : "/products"}
+        noindex={!!q || !!max} />
       <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 sm:py-6">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-4">
           <div>
@@ -272,6 +285,7 @@ function AboutPage() {
   ];
   return (
     <PageShell>
+      <Seo title="About us | sndropshipping" path="/about" description="sndropshipping brings you trending products from verified Indian suppliers with honest prices, free delivery and easy returns." />
       <div className="max-w-4xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
         <p className="text-xs font-bold uppercase tracking-widest text-brand-600">About us</p>
         <h1 className="mt-2 text-3xl sm:text-4xl font-extrabold text-ink leading-tight">Great products, without the markup.</h1>
@@ -326,11 +340,12 @@ export default function App() {
         <Route path="/products/:id" element={<PageShell><ProductDetails /></PageShell>} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/dropship" element={<Navigate to="/products" replace />} />
-        <Route path="/cart" element={<PageShell footer={false}><Cart /></PageShell>} />
-        <Route path="/checkout" element={<PageShell footer={false}><Checkout /></PageShell>} />
-        <Route path="/profile" element={<PageShell><UserProfile /></PageShell>} />
+        <Route path="/cart" element={<PageShell footer={false}><Seo title="Cart | sndropshipping" noindex /><Cart /></PageShell>} />
+        <Route path="/checkout" element={<PageShell footer={false}><Seo title="Checkout | sndropshipping" noindex /><Checkout /></PageShell>} />
+        <Route path="/profile" element={<PageShell><Seo title="My account | sndropshipping" noindex /><UserProfile /></PageShell>} />
+        <Route path="/orders/:id" element={<PageShell><Seo title="Order details | sndropshipping" noindex /><OrderDetails /></PageShell>} />
         <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
-        <Route path="/admin/:section" element={<AdminGuard><AdminPanel /></AdminGuard>} />
+        <Route path="/admin/:section" element={<AdminGuard><Seo title="Admin | sndropshipping" noindex /><AdminPanel /></AdminGuard>} />
         <Route path="*" element={<HomePage />} />
       </Routes>
       {isAuthModalOpen && <AuthModal />}

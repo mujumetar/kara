@@ -21,6 +21,7 @@ const PENDING_KEY = "sn-import-payload";
 
 /** Plain-JS (ES5-safe) source of the bookmarklet body. `__ORIGIN__` is replaced by the store URL. */
 export const BOOKMARKLET_SOURCE = `(function(){
+if(location.origin==='__ORIGIN__'||/(^|\\.)sndropshipping\\.com$/.test(location.hostname)){alert('Open a supplier product page first (for example on Meesho), then click Import to store on that page.');return}
 var d=document,A=Array.prototype;
 function q(s){return A.map.call(d.querySelectorAll(s),function(e){return e.outerHTML}).join('')}
 var h=('<title>'+d.title.replace(/</g,'')+'</title>'+q('meta')+q('script[type="application/ld+json"]')+q('script#__NEXT_DATA__')).slice(0,2000000);

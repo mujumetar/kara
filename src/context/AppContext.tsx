@@ -44,6 +44,14 @@ export interface User {
   phone: string;
   role: string;
   addresses: any[];
+  supercoins?: number;
+}
+
+export interface StoreSettings {
+  codEnabled: boolean;
+  onlineEnabled: boolean;
+  codFee: number;
+  razorpayMode: "live" | "test";
 }
 
 interface AppContextType {
@@ -58,6 +66,8 @@ interface AppContextType {
   removeFromCart: (key: string) => Promise<void>;
   updateQuantity: (key: string, delta: number) => Promise<void>;
   fetchUser: () => Promise<void>;
+  signIn: (token: string) => Promise<void>;
+  settings: StoreSettings;
   fetchCart: () => Promise<void>;
   logout: () => void;
   isAuthModalOpen: boolean;
@@ -73,8 +83,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [isAuthModalOpen, setAuthModalOpen] = useState(false);
+  const [settings, setSettings] = useState<StoreSettings>({ codEnabled: true, onlineEnabled: true, codFee: 0, razorpayMode: "test" });
 
   const fetchUser = async () => {
+    if (!localStorage.getItem("token")) { setUser(null); setAuthLoading(false); return; }
     try {
       const res = await API.get("/api/profile");
       setUser(res.data);
@@ -84,6 +96,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } finally {
       setAuthLoading(false);
     }
+  };
+
+  const signIn = async (token: string) => {
+    localStorage.setItem("token", token);
+    await fetchUser();
   };
 
   const fetchCart = async () => {
@@ -171,6 +188,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     fetchUser();
     fetchCategories();
     fetchProducts();
+    API.get("/api/settings").then((r) => setSettings(r.data)).catch(() => {});
+    // Fired by the API client when the server rejects the stored token
+    const onExpired = () => {
+      setUser(null);
+      setCart([]);
+      toast.error("Your session has ended. Please sign in again.");
+      setAuthModalOpen(true);
+    };
+    window.addEventListener("auth:expired", onExpired);
+    return () => window.removeEventListener("auth:expired", onExpired);
   }, []);
 
   useEffect(() => {
@@ -182,7 +209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       user, authLoading, cart, products, categories,
       subcategories: [],
       fetchProducts, addToCart, removeFromCart, updateQuantity,
-      fetchUser, fetchCart, logout, isAuthModalOpen, setAuthModalOpen,
+      fetchUser, fetchCart, logout, isAuthModalOpen, setAuthModalOpen, signIn, settings,
     }}>
       {children}
     </AppContext.Provider>

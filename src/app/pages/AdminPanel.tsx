@@ -1,19 +1,23 @@
-import { useEffect, useState, useRef } from "react";
+import { Fragment, useEffect, useMemo, useState, useRef } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import API from "../../api";
 import ImportProduct from "./admin/ImportProduct";
 import { toast } from "sonner";
+import { paymentLabel } from "../components/orderStatus";
 import {
   LayoutDashboard, Package, ShoppingCart, Users, Tag, Image,
   Mail, Coins, LogOut, Menu, X, Search, Plus, Pencil, Trash2,
   ChevronDown, ChevronUp, TrendingUp, DollarSign, Clock,
   CheckCircle2, Truck, Star, AlertTriangle, Download, Eye,
-  RefreshCw, Settings, Zap, BarChart3, ArrowUpRight, FileText, Link2, ExternalLink, Store,
+  RefreshCw, Settings, Zap, BarChart3, ArrowUpRight, FileText, Link2, ExternalLink, Store, CreditCard, ShieldCheck, Copy, Send,
 } from "lucide-react";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 interface Stats { totalUsers: number; totalOrders: number; totalRevenue: number; pendingOrders: number; totalProfit?: number; confirmedRevenue?: number; importedProducts?: number; }
-interface Order { _id: string; userId: any; products: any[]; address: any; paymentId: string; totalAmount: number; totalCost?: number; profit?: number; status: string; createdAt: string; }
+interface Order { _id: string; orderNumber?: string; userId: any; products: any[]; address: any; paymentId: string; paymentMethod?: string; paymentStatus?: string;
+  razorpayPaymentId?: string; refundId?: string; cancelReason?: string; trackingNumber?: string; courier?: string; statusHistory?: { status: string; note?: string; at: string }[];
+  totalAmount: number; totalCost?: number; profit?: number; status: string; createdAt: string; }
+interface AdminSettings { codEnabled: boolean; onlineEnabled: boolean; codFee: number; razorpayMode: string; webhookConfigured: boolean; webhookUrl: string; }
 interface Product { _id: string; title: string; price: number; wholesalePrice?: number; images: string[]; category: string; subcategory: string; stock: number; description: string; avgRating?: number; sizes?: string[]; colors?: string[]; baseOrderCount?: number; mrp?: number; costPrice?: number; marginPercent?: number; sourceUrl?: string; sourcePlatform?: string; }
 interface Category { _id: string; name: string; subcategories: string[]; }
 interface User { _id: string; name: string; email: string; phone: string; role: string; isBanned: boolean; supercoins: number; createdAt: string; }
@@ -39,6 +43,7 @@ const STATUS_COLORS: Record<string, { text: string; bg: string }> = {
   Confirmed:  { text: "text-violet-600", bg: "bg-violet-50" },
   Shipped:    { text: "text-cyan-600",   bg: "bg-cyan-50"   },
   Delivered:  { text: "text-emerald-600",bg: "bg-emerald-50"},
+  Cancelled:  { text: "text-red-600",    bg: "bg-red-50"      },
 };
 
 // ── Invoice Generator ────────────────────────────────────────────────────────
@@ -54,7 +59,7 @@ function generateInvoiceHTML(order: Order): string {
 
   return `<!DOCTYPE html>
 <html>
-<head><meta charset="UTF-8"><title>Invoice #${order._id.slice(-8).toUpperCase()}</title></head>
+<head><meta charset="UTF-8"><title>Invoice ${order.orderNumber || "#" + order._id.slice(-8).toUpperCase()}</title></head>
 <body style="margin:0;padding:0;background:#f8fafc;font-family:'Segoe UI',sans-serif;">
   <div style="max-width:700px;margin:40px auto;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
     <!-- Header -->
@@ -62,12 +67,12 @@ function generateInvoiceHTML(order: Order): string {
       <div style="display:flex;justify-content:space-between;align-items:flex-start;">
         <div>
           <h1 style="margin:0;font-size:28px;font-weight:800;letter-spacing:-0.5px;">sndropshipping</h1>
-          <p style="margin:6px 0 0;opacity:0.85;font-size:14px;">Unit 4, Industrial Commerce Park, Manchester, M17 1DL</p>
+          <p style="margin:6px 0 0;opacity:0.85;font-size:14px;">www.sndropshipping.com</p>
         </div>
         <div style="text-align:right;">
           <div style="background:rgba(255,255,255,0.2);border-radius:8px;padding:8px 16px;">
             <p style="margin:0;font-size:11px;opacity:0.8;text-transform:uppercase;letter-spacing:1px;">Invoice</p>
-            <p style="margin:4px 0 0;font-size:18px;font-weight:700;">#${order._id.slice(-8).toUpperCase()}</p>
+            <p style="margin:4px 0 0;font-size:18px;font-weight:700;">${order.orderNumber || "#" + order._id.slice(-8).toUpperCase()}</p>
           </div>
         </div>
       </div>
@@ -151,6 +156,7 @@ const MENU = [
   { id: "templates",  label: "Email Templates",Icon: Mail            },
   { id: "supercoins", label: "Supercoins",     Icon: Zap             },
   { id: "slider",     label: "Slider",         Icon: Image           },
+  { id: "settings",   label: "Payments & settings", Icon: Settings   },
 ];
 
 // ── Main Component ────────────────────────────────────────────────────────────
@@ -204,8 +210,19 @@ export default function AdminPanel() {
   const [selUser, setSelUser]   = useState<User | null>(null);
   const [coinAmt, setCoinAmt]   = useState("");
 
-  // Expanded order
+  // Orders
   const [expandedOrder, setExpandedOrder] = useState<string | null>(null);
+  const [orderFilter, setOrderFilter] = useState("All");
+  const [ship, setShip] = useState({ courier: "", trackingNumber: "" });
+  const filteredOrders = useMemo(() => orderFilter === "All" ? orders : orders.filter(o => o.status === orderFilter), [orders, orderFilter]);
+  const openOrder = (o: Order) => {
+    setExpandedOrder(expandedOrder === o._id ? null : o._id);
+    setShip({ courier: o.courier || "", trackingNumber: o.trackingNumber || "" });
+  };
+
+  // Settings
+  const [adminSettings, setAdminSettings] = useState<AdminSettings | null>(null);
+  const [codFeeDraft, setCodFeeDraft] = useState("0");
 
   // Dropship pricing form
   const [dpForm, setDpForm] = useState({ productId: "", margin: "25" });
@@ -233,7 +250,42 @@ export default function AdminPanel() {
   const fetchSlides    = async () => { try { setSlides((await API.get("/api/slider")).data); } catch {} };
   const fetchTemplates = async () => { try { setTemplates((await API.get("/api/admin/email-templates")).data); } catch {} };
 
-  useEffect(() => { fetchAll(); fetchStats(); fetchSlides(); fetchTemplates(); }, []);
+  const fetchSettings = async () => {
+    try { const { data } = await API.get("/api/admin/settings"); setAdminSettings(data); setCodFeeDraft(String(data.codFee || 0)); } catch {}
+  };
+  const saveSettings = async (patch: Partial<AdminSettings>) => {
+    try {
+      const { data } = await API.put("/api/admin/settings", patch);
+      setAdminSettings(s => s ? { ...s, ...data } : s);
+      toast.success("Settings saved");
+    } catch (e: any) { toast.error(e.response?.data?.message || "Couldn't save settings"); }
+  };
+
+  // Telegram bot
+  const [tgStatus, setTgStatus] = useState<{ connected: boolean; botUsername: string; chatIds: string[]; defaultMargin: number; connectLink: string } | null>(null);
+  const [tgToken, setTgToken] = useState("");
+  const [tgChats, setTgChats] = useState("");
+  const [tgBusy, setTgBusy] = useState("");
+  const fetchTelegram = async () => {
+    try { const { data } = await API.get("/api/admin/telegram"); setTgStatus(data); setTgChats((data.chatIds || []).join(", ")); } catch {}
+  };
+  const tgAction = async (kind: "connect" | "save" | "test" | "disconnect") => {
+    if (kind === "disconnect" && !confirm("Disconnect the Telegram bot? It will stop responding until you connect again.")) return;
+    setTgBusy(kind);
+    try {
+      const { data } =
+        kind === "connect" ? await API.post("/api/admin/telegram/connect", { token: tgToken, chatIds: tgChats }) :
+        kind === "save" ? await API.put("/api/admin/telegram", { chatIds: tgChats }) :
+        kind === "test" ? await API.post("/api/admin/telegram/test") :
+        await API.post("/api/admin/telegram/disconnect");
+      if (kind !== "test") { setTgStatus(data); setTgChats((data.chatIds || []).join(", ")); }
+      if (kind === "connect") setTgToken("");
+      toast.success({ connect: "Bot connected!", save: "Saved", test: "Test message sent - check Telegram", disconnect: "Bot disconnected" }[kind]);
+    } catch (e: any) { toast.error(e.response?.data?.message || "Something went wrong"); }
+    setTgBusy("");
+  };
+
+  useEffect(() => { fetchAll(); fetchStats(); fetchSlides(); fetchTemplates(); fetchSettings(); fetchTelegram(); }, []);
 
   // ── Product helpers ────────────────────────────────────────────────────────
   const handleCatChange = async (val: string) => {
@@ -296,7 +348,7 @@ export default function AdminPanel() {
   // ── Dropship pricing ───────────────────────────────────────────────────────
   const applyMarginToAll = async () => {
     const margin = Number(dpForm.margin);
-    if (!(margin >= 20 && margin <= 30)) return toast.error("Margin must be between 20% and 30%");
+    if (!(margin >= 20 && margin <= 100)) return toast.error("Margin must be between 20% and 100%");
     const targets = (dpForm.productId ? products.filter(p => p._id === dpForm.productId) : products)
       .filter(p => p.costPrice || p.wholesalePrice);
     if (!targets.length) return toast.error("No products with a supplier price to update");
@@ -354,11 +406,21 @@ export default function AdminPanel() {
   };
 
   // ── Order helpers ──────────────────────────────────────────────────────────
-  const updateOrderStatus = async (id: string, status: string) => {
+  const updateOrderStatus = async (o: Order, status: string, extra: { courier?: string; trackingNumber?: string } = {}) => {
+    let note = "";
+    if (status === "Cancelled") {
+      const msg = o.paymentStatus === "Paid" ? `Cancel order ${o.orderNumber || ""}? ₹${Math.round(o.totalAmount)} will be refunded to the customer automatically.` : `Cancel order ${o.orderNumber || ""}?`;
+      const reason = prompt(`${msg}\n\nReason (shown to the customer):`, "Out of stock at supplier");
+      if (reason === null) return;
+      note = reason;
+    }
+    if (status === "Shipped" && !extra.trackingNumber && !o.trackingNumber && !confirm("Mark as shipped without a tracking number?")) return;
     try {
-      await API.patch(`/api/admin/orders/${id}/status`, { status });
-      fetchAll();
-    } catch { alert("Failed to update status"); }
+      const { data } = await API.patch(`/api/admin/orders/${o._id}/status`, { status, note, ...extra });
+      setOrders(list => list.map(x => x._id === o._id ? { ...x, ...data, userId: x.userId } : x));
+      toast.success(status === "Shipped" ? "Marked as shipped — customer notified" : status === "Cancelled" ? (data.paymentStatus === "Refunded" ? "Cancelled and refunded" : "Order cancelled") : `Order ${status.toLowerCase()}`);
+      fetchStats();
+    } catch (e: any) { toast.error(e.response?.data?.message || "Failed to update status"); }
   };
 
   // ── Supercoin helpers ──────────────────────────────────────────────────────
@@ -382,6 +444,84 @@ export default function AdminPanel() {
   // ── Pagination helpers ─────────────────────────────────────────────────────
   const paginate = <T,>(arr: T[], page: number) => arr.slice((page - 1) * PAGE, page * PAGE);
   const totalPages = (arr: any[]) => Math.max(1, Math.ceil(arr.length / PAGE));
+
+  const renderOrderDetail = (o: Order) => {
+    const paid = paymentLabel(o);
+    return (
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div className="bg-white rounded-xl p-4 border border-line">
+          <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-3">Items · order from supplier</p>
+          <div className="space-y-2.5">
+            {o.products?.map((p: any, i: number) => (
+              <div key={i} className="flex justify-between items-start gap-3">
+                <div className="min-w-0">
+                  <p className="text-slate-700 text-sm">{p.title}</p>
+                  {(p.size || p.color) && <p className="text-xs font-semibold text-ink">{[p.size && `Size ${p.size}`, p.color].filter(Boolean).join(" · ")}</p>}
+                  {p.sourceUrl && (
+                    <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:underline mt-0.5">
+                      Buy from supplier{p.costPrice ? ` @ ₹${p.costPrice}` : ""} <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+                <span className="text-slate-500 text-xs shrink-0">×{p.quantity} · <b className="text-ink">₹{Math.round(p.price * p.quantity)}</b></span>
+              </div>
+            ))}
+            {o.profit != null && (
+              <div className="flex justify-between pt-2 border-t border-line text-sm">
+                <span className="text-slate-500">Supplier cost ₹{Math.round(o.totalCost || 0)}</span>
+                <span className="font-bold text-emerald-600">Profit ₹{Math.round(o.profit)}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      
+        <div className="bg-white rounded-xl p-4 border border-line text-sm">
+          <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-3">Ship to</p>
+          {o.address ? (
+            <div className="space-y-0.5 text-gray-700">
+              <p className="font-bold text-ink">{o.address.fullName}</p>
+              {o.address.phone && <a href={`tel:${o.address.phone}`} className="text-brand-600 font-semibold">{o.address.phone}</a>}
+              <p>{o.address.addressLine}</p>
+              <p>{[o.address.city, o.address.state].filter(Boolean).join(", ")} – {o.address.pincode}</p>
+            </div>
+          ) : <p className="text-gray-500">No address</p>}
+          <button onClick={() => { navigator.clipboard?.writeText([o.address?.fullName, o.address?.phone, o.address?.addressLine, `${o.address?.city || ""} ${o.address?.state || ""} ${o.address?.pincode || ""}`].filter(Boolean).join("\n")); toast.success("Address copied"); }}
+            className="mt-2 text-xs font-bold text-slate-600 hover:text-ink">Copy address</button>
+          <div className="mt-3 pt-3 border-t border-line text-xs text-slate-500 space-y-0.5">
+            <p>Payment: <b className="text-ink">{paid}</b></p>
+            {o.razorpayPaymentId && <p>Razorpay payment: <span className="font-mono">{o.razorpayPaymentId}</span></p>}
+            {o.refundId && <p>Refund: <span className="font-mono">{o.refundId}</span></p>}
+            {o.paymentStatus === "Refund pending" && <p className="text-amber-700 font-semibold">Automatic refund failed — refund this payment from your Razorpay dashboard.</p>}
+            {o.cancelReason && <p>Cancel reason: {o.cancelReason}</p>}
+          </div>
+        </div>
+      
+        <div className="bg-white rounded-xl p-4 border border-line text-sm">
+          <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-3">Fulfilment</p>
+          {o.status !== "Cancelled" && o.status !== "Pending" ? (
+            <div className="space-y-2">
+              <input value={ship.courier} onChange={e => setShip(s => ({ ...s, courier: e.target.value }))} list="couriers" placeholder="Courier (e.g. Delhivery)"
+                className="w-full h-10 bg-white border border-line rounded-lg px-3 text-sm focus:outline-none focus:border-brand-400" />
+              <datalist id="couriers">{["Delhivery", "Shiprocket", "Xpressbees", "Ecom Express", "Blue Dart", "DTDC", "India Post", "Valmo"].map(c => <option key={c} value={c} />)}</datalist>
+              <input value={ship.trackingNumber} onChange={e => setShip(s => ({ ...s, trackingNumber: e.target.value }))} placeholder="Tracking / AWB number"
+                className="w-full h-10 bg-white border border-line rounded-lg px-3 text-sm focus:outline-none focus:border-brand-400" />
+              <button onClick={() => updateOrderStatus(o, o.status === "Delivered" ? "Delivered" : "Shipped", ship)}
+                className="w-full h-10 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold">
+                {o.status === "Shipped" || o.status === "Delivered" ? "Save tracking" : "Mark as shipped & notify"}
+              </button>
+            </div>
+          ) : <p className="text-slate-500">{o.status === "Pending" ? "Waiting for the customer to pay." : "Order cancelled."}</p>}
+          {!!o.statusHistory?.length && (
+            <ol className="mt-3 pt-3 border-t border-line space-y-1.5">
+              {o.statusHistory.slice().reverse().map((h: any, i: number) => (
+                <li key={i} className="text-xs text-slate-600"><b className="text-ink">{h.status}</b> · {new Date(h.at).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}{h.note ? ` — ${h.note}` : ""}</li>
+              ))}
+            </ol>
+          )}
+        </div>
+      </div>
+    );
+  };
 
   const nav = (id: string) => navigate(`/admin/${id}`);
 
@@ -482,7 +622,7 @@ export default function AdminPanel() {
                 <span className="w-12 h-12 rounded-xl bg-white/15 flex items-center justify-center shrink-0"><Link2 className="w-6 h-6" /></span>
                 <span className="flex-1">
                   <span className="block font-extrabold text-lg">Import a product from a link</span>
-                  <span className="block text-sm text-white/85">Paste any supplier link — photos, price & variants fill in, you add 20–30% and it's live.</span>
+                  <span className="block text-sm text-white/85">Paste any supplier link — photos, price & variants fill in, you add your 20–100% margin and it's live.</span>
                 </span>
                 <ArrowUpRight className="w-5 h-5 shrink-0 hidden sm:block" />
               </button>
@@ -491,7 +631,7 @@ export default function AdminPanel() {
                 {[
                   { label: "Your Profit",   value: `₹${Math.round(stats.totalProfit || 0).toLocaleString("en-IN")}`, Icon: TrendingUp, color: "text-emerald-600", bg: "bg-emerald-50", trend: "confirmed orders" },
                   { label: "Revenue",       value: `₹${Math.round(stats.confirmedRevenue || 0).toLocaleString("en-IN")}`, Icon: DollarSign, color: "text-brand-600", bg: "bg-brand-50", trend: "" },
-                  { label: "Orders",        value: stats.totalOrders || 0,  Icon: ShoppingCart, color: "text-blue-600",  bg: "bg-blue-50",   trend: stats.pendingOrders ? `${stats.pendingOrders} pending` : ""  },
+                  { label: "Orders",        value: stats.totalOrders || 0,  Icon: ShoppingCart, color: "text-blue-600",  bg: "bg-blue-50",   trend: stats.pendingOrders ? `${stats.pendingOrders} to ship` : ""  },
                   { label: "Imported Products", value: stats.importedProducts || 0, Icon: Link2, color: "text-violet-600",bg: "bg-violet-50", trend: "" },
                 ].map(({ label, value, Icon, color, bg, trend }) => (
                   <div key={label} className="bg-white border border-line rounded-2xl p-5 hover:border-slate-300 transition-colors">
@@ -768,7 +908,7 @@ export default function AdminPanel() {
                   <div>
                     <h3 className="text-ink font-bold">Margin manager</h3>
                     <p className="text-slate-500 text-sm mt-0.5">
-                      Selling price = supplier price + your margin (20–30%), rounded up to the next rupee. Only products with a supplier price are changed.
+                      Selling price = supplier price + your margin (20–100%), rounded up to the next rupee. Only products with a supplier price are changed.
                     </p>
                   </div>
                 </div>
@@ -776,9 +916,14 @@ export default function AdminPanel() {
                   <div>
                     <div className="flex justify-between items-end mb-1.5">
                       <label htmlFor="dp-margin" className="block text-slate-600 text-xs font-semibold">Margin</label>
-                      <span className="text-xl font-extrabold text-brand-600">{dpForm.margin}%</span>
+                      <span className="flex items-baseline gap-0.5">
+                        <input type="number" inputMode="numeric" min={20} max={100} value={dpForm.margin} aria-label="Margin percent"
+                          onChange={e => setDpForm(f => ({ ...f, margin: e.target.value }))}
+                          className="w-[4.5ch] text-right text-xl font-extrabold [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none text-brand-600 bg-transparent border-b-2 border-dashed border-brand-200 focus:border-brand-500 focus:outline-none" />
+                        <span className="text-xl font-extrabold text-brand-600">%</span>
+                      </span>
                     </div>
-                    <input id="dp-margin" type="range" min={20} max={30} step={1} value={dpForm.margin}
+                    <input id="dp-margin" type="range" min={20} max={100} step={1} value={dpForm.margin}
                       onChange={e => setDpForm(f => ({ ...f, margin: e.target.value }))} className="w-full accent-[#d6246e]" />
                   </div>
                   <div>
@@ -817,7 +962,7 @@ export default function AdminPanel() {
                       {products.map(p => {
                         const cost = p.costPrice || p.wholesalePrice;
                         const pct = cost ? (p.marginPercent ?? Math.round(((p.price - cost) / cost) * 100)) : null;
-                        const outOfRange = pct !== null && (pct < 20 || pct > 30);
+                        const outOfRange = pct !== null && (pct < 20 || pct > 100);
                         return (
                           <tr key={p._id} className="border-b border-line hover:bg-slate-50 transition-colors">
                             <td className="px-5 py-3 text-ink text-sm font-medium max-w-[240px] truncate">{p.title}</td>
@@ -850,128 +995,236 @@ export default function AdminPanel() {
 
           {/* ══════════════ ORDERS ══════════════ */}
           {active === "orders" && (
-            <div className="space-y-5">
+            <div className="space-y-4">
+              <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0">
+                {["All", "Confirmed", "Processing", "Shipped", "Delivered", "Pending", "Cancelled"].map(s => {
+                  const n = s === "All" ? orders.length : orders.filter(o => o.status === s).length;
+                  return (
+                    <button key={s} onClick={() => { setOrderFilter(s); setOPg(1); }}
+                      className={`shrink-0 h-9 px-3.5 rounded-full text-sm font-semibold border transition-colors ${orderFilter === s ? "bg-ink text-white border-ink" : "bg-white text-slate-700 border-line hover:border-slate-300"}`}>
+                      {s === "Pending" ? "Unpaid" : s === "Confirmed" ? "To pack" : s} <span className="opacity-60">{n}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
               <div className="bg-white border border-line rounded-2xl overflow-hidden">
-                <div className="px-6 py-4 border-b border-line flex items-center gap-3">
+                <div className="px-4 sm:px-6 py-4 border-b border-line flex items-center gap-3">
                   <div className="relative flex-1 max-w-sm">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
                     <input value={orderSearch} onChange={e => setOrderSearch(e.target.value)} onKeyDown={e => e.key === "Enter" && fetchAll()}
-                      placeholder="Search by user ID..."
-                      className="w-full bg-white border border-line text-ink placeholder-slate-400 rounded-xl pl-9 pr-4 py-2 text-sm focus:outline-none focus:border-brand-400 transition-colors" />
+                      placeholder="Order no., name, email or phone…"
+                      className="w-full h-10 bg-white border border-line text-ink placeholder-slate-400 rounded-xl pl-9 pr-4 text-sm focus:outline-none focus:border-brand-400" />
                   </div>
-                  <span className="text-gray-500 text-sm">{orders.length} total</span>
+                  <span className="text-gray-500 text-sm hidden sm:inline">{filteredOrders.length} orders</span>
                 </div>
 
-                <div className="overflow-x-auto">
-                  <table className="w-full min-w-[720px]">
+                {/* Phones: cards */}
+                <div className="md:hidden divide-y divide-line">
+                  {paginate(filteredOrders, oPg).map(o => {
+                    const sc = STATUS_COLORS[o.status] || { text: "text-gray-600", bg: "bg-slate-100" };
+                    const isExp = expandedOrder === o._id;
+                    return (
+                      <div key={o._id} className={isExp ? "bg-slate-50" : ""}>
+                        <button onClick={() => openOrder(o)} className="w-full text-left px-4 py-3.5 flex gap-3">
+                          <div className="flex-1 min-w-0">
+                            <p className="font-mono text-sm font-semibold text-ink">{o.orderNumber || `#${o._id.slice(-6).toUpperCase()}`}</p>
+                            <p className="text-sm text-slate-700 truncate">{o.address?.fullName || o.userId?.name || "—"} · {new Date(o.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</p>
+                            <p className="text-[11px] text-slate-500 mt-0.5">{paymentLabel(o)}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="font-extrabold text-ink">₹{Math.round(o.totalAmount)}</p>
+                            {o.profit != null && o.status !== "Cancelled" && <p className="text-xs font-bold text-emerald-600">+₹{Math.round(o.profit)}</p>}
+                          </div>
+                        </button>
+                        <div className="px-4 pb-3 -mt-1 flex items-center gap-2">
+                          <select value={o.status} onChange={e => updateOrderStatus(o, e.target.value)} disabled={o.status === "Cancelled"}
+                            className={`h-9 text-xs font-bold px-2.5 rounded-lg border-0 focus:outline-none ${sc.text} ${sc.bg}`}>
+                            {["Pending","Confirmed","Processing","Shipped","Delivered","Cancelled"].map(s => <option key={s} value={s}>{s === "Pending" ? "Unpaid" : s}</option>)}
+                          </select>
+                          <button onClick={() => downloadInvoice(o)} className="h-9 px-3 rounded-lg text-xs font-bold text-emerald-700 bg-emerald-50 flex items-center gap-1"><Download className="w-3.5 h-3.5" /> Invoice</button>
+                          <button onClick={() => openOrder(o)} className="ml-auto h-9 px-3 rounded-lg text-xs font-bold text-slate-700 bg-slate-100">{isExp ? "Hide" : "Details"}</button>
+                        </div>
+                        {isExp && <div className="px-4 pb-4">{renderOrderDetail(o)}</div>}
+                      </div>
+                    );
+                  })}
+                  {filteredOrders.length === 0 && <p className="px-4 py-12 text-center text-slate-500 text-sm">No orders here yet.</p>}
+                </div>
+
+                {/* Tablets & desktop: table */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full min-w-[820px]">
                     <thead><tr className="border-b border-line">
-                      {["Order ID","Customer","Products","Amount","Profit","Status","Date","Actions"].map(h => (
+                      {["Order","Customer","Amount","Payment","Profit","Status","Date",""].map(h => (
                         <th key={h} className="text-left text-xs text-gray-500 font-semibold uppercase tracking-wider px-5 py-3">{h}</th>
                       ))}
                     </tr></thead>
                     <tbody>
-                      {paginate(orders, oPg).map(o => {
+                      {paginate(filteredOrders, oPg).map(o => {
                         const sc = STATUS_COLORS[o.status] || { text: "text-gray-600", bg: "bg-slate-100" };
                         const isExp = expandedOrder === o._id;
+                        const paid = paymentLabel(o);
                         return (
-                          <>
-                            <tr key={o._id} className="border-b border-line hover:bg-slate-50 transition-colors">
-                              <td className="px-5 py-3 text-gray-700 text-sm font-mono">#{o._id.slice(-6).toUpperCase()}</td>
+                          <Fragment key={o._id}>
+                            <tr className={`border-b border-line hover:bg-slate-50 transition-colors cursor-pointer ${isExp ? "bg-slate-50" : ""}`} onClick={() => openOrder(o)}>
+                              <td className="px-5 py-3 text-ink text-sm font-mono font-semibold">{o.orderNumber || `#${o._id.slice(-6).toUpperCase()}`}</td>
                               <td className="px-5 py-3">
-                                <p className="text-ink text-sm font-medium">{o.userId?.name || "—"}</p>
-                                <p className="text-gray-500 text-xs">{o.userId?.email || ""}</p>
+                                <p className="text-ink text-sm font-medium">{o.address?.fullName || o.userId?.name || "—"}</p>
+                                <p className="text-gray-500 text-xs">{o.address?.phone || o.userId?.email || ""}</p>
                               </td>
-                              <td className="px-5 py-3 text-gray-600 text-sm">{o.products?.length || 0} item(s)</td>
-                              <td className="px-5 py-3 text-ink font-bold text-sm">₹{o.totalAmount}</td>
-                              <td className="px-5 py-3 text-emerald-600 font-bold text-sm">{o.profit != null ? `₹${Math.round(o.profit)}` : "—"}</td>
+                              <td className="px-5 py-3 text-ink font-bold text-sm">₹{Math.round(o.totalAmount)}</td>
                               <td className="px-5 py-3">
-                                <select
-                                  value={o.status}
-                                  onChange={e => updateOrderStatus(o._id, e.target.value)}
-                                  className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border-0 cursor-pointer focus:outline-none ${sc.text} ${sc.bg}`}
-                                >
-                                  {["Pending","Processing","Confirmed","Shipped","Delivered"].map(s => (
-                                    <option key={s} value={s}>{s}</option>
-                                  ))}
+                                <span className={`text-[11px] font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${/Paid online|paid/.test(paid) ? "text-emerald-700 bg-emerald-50" : /Refund/.test(paid) ? "text-violet-700 bg-violet-50" : paid === "Not paid yet" ? "text-amber-700 bg-amber-50" : "text-slate-700 bg-slate-100"}`}>{paid}</span>
+                              </td>
+                              <td className="px-5 py-3 text-emerald-600 font-bold text-sm">{o.profit != null && o.status !== "Cancelled" ? `₹${Math.round(o.profit)}` : "—"}</td>
+                              <td className="px-5 py-3" onClick={e => e.stopPropagation()}>
+                                <select value={o.status} onChange={e => updateOrderStatus(o, e.target.value)}
+                                  disabled={o.status === "Cancelled"}
+                                  className={`text-xs font-bold px-2.5 py-1.5 rounded-lg border-0 cursor-pointer focus:outline-none disabled:cursor-default ${sc.text} ${sc.bg}`}>
+                                  {["Pending","Confirmed","Processing","Shipped","Delivered","Cancelled"].map(s => <option key={s} value={s}>{s === "Pending" ? "Unpaid" : s}</option>)}
                                 </select>
                               </td>
-                              <td className="px-5 py-3 text-slate-500 text-sm">{new Date(o.createdAt).toLocaleDateString("en-IN")}</td>
-                              <td className="px-5 py-3">
-                                <div className="flex items-center gap-1.5">
-                                  <button onClick={() => setExpandedOrder(isExp ? null : o._id)} className="p-1.5 text-gray-600 hover:text-ink hover:bg-slate-100 rounded-lg transition-colors">
+                              <td className="px-5 py-3 text-slate-500 text-sm whitespace-nowrap">{new Date(o.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short" })}</td>
+                              <td className="px-5 py-3" onClick={e => e.stopPropagation()}>
+                                <div className="flex items-center gap-1">
+                                  <button onClick={() => openOrder(o)} aria-label="Details" className="p-1.5 text-gray-600 hover:text-ink hover:bg-slate-100 rounded-lg">
                                     {isExp ? <ChevronUp className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                                   </button>
-                                  <button onClick={() => downloadInvoice(o)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors" title="Download Invoice">
-                                    <Download className="w-3.5 h-3.5" />
-                                  </button>
-                                  <button onClick={async () => { if (confirm("Delete this order?")) { await API.delete(`/api/admin/orders/${o._id}`); fetchAll(); } }}
-                                    className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg transition-colors">
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  <button onClick={() => downloadInvoice(o)} className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg" title="Download invoice"><Download className="w-3.5 h-3.5" /></button>
                                 </div>
                               </td>
                             </tr>
                             {isExp && (
-                              <tr key={`${o._id}-exp`} className="bg-slate-50">
+                              <tr className="bg-slate-50">
                                 <td colSpan={8} className="px-5 py-4">
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                    <div className="bg-white rounded-xl p-4">
-                                      <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-3">Order Items</p>
-                                      <div className="space-y-2">
-                                        {o.products?.map((p: any, i: number) => (
-                                          <div key={i} className="flex justify-between items-start gap-3">
-                                            <div className="min-w-0">
-                                              <p className="text-slate-700 text-sm">{p.title}</p>
-                                              {(p.size || p.color) && <p className="text-xs text-slate-500">{[p.size && `Size ${p.size}`, p.color].filter(Boolean).join(" · ")}</p>}
-                                              {p.sourceUrl && (
-                                                <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-bold text-brand-600 hover:underline mt-0.5">
-                                                  Order from supplier{p.costPrice ? ` @ ₹${p.costPrice}` : ""} <ExternalLink className="w-3 h-3" />
-                                                </a>
-                                              )}
-                                            </div>
-                                            <span className="text-slate-500 text-xs shrink-0">x{p.quantity} — <span className="text-ink font-bold">₹{(p.price * p.quantity).toFixed(2)}</span></span>
-                                          </div>
-                                        ))}
-                                        {o.profit != null && (
-                                          <div className="flex justify-between pt-2 mt-2 border-t border-line text-sm">
-                                            <span className="text-slate-500">Supplier cost ₹{Math.round(o.totalCost || 0)}</span>
-                                            <span className="font-bold text-emerald-600">Profit ₹{Math.round(o.profit)}</span>
-                                          </div>
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="bg-white rounded-xl p-4">
-                                      <p className="text-slate-500 text-xs font-semibold uppercase tracking-wider mb-3">Shipping Address</p>
-                                      {o.address ? (
-                                        <div className="space-y-1 text-gray-700 text-sm">
-                                          <p className="font-bold text-ink">{o.address.fullName}</p>
-                                          <p>{o.address.addressLine}</p>
-                                          <p>{o.address.city}, {o.address.pincode}</p>
-                                          <p>{o.address.country}</p>
-                                        </div>
-                                      ) : <p className="text-gray-500 text-sm">No address</p>}
-                                      {o.paymentId && (
-                                        <p className="text-gray-500 text-xs mt-3">Payment: <span className="text-emerald-600 font-mono">{o.paymentId}</span></p>
-                                      )}
-                                    </div>
-                                  </div>
+                                  {renderOrderDetail(o)}
                                 </td>
                               </tr>
                             )}
-                          </>
+                          </Fragment>
                         );
                       })}
+                      {filteredOrders.length === 0 && <tr><td colSpan={8} className="px-5 py-12 text-center text-slate-500 text-sm">No orders here yet.</td></tr>}
                     </tbody>
                   </table>
                 </div>
 
                 <div className="px-6 py-3 border-t border-line flex items-center justify-between">
-                  <span className="text-gray-500 text-xs">Page {oPg} of {totalPages(orders)}</span>
+                  <span className="text-gray-500 text-xs">Page {oPg} of {totalPages(filteredOrders)}</span>
                   <div className="flex gap-2">
-                    <button onClick={() => setOPg(p => Math.max(1, p - 1))} disabled={oPg === 1} className="px-3 py-1.5 text-xs text-gray-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40 transition-colors">Prev</button>
-                    <button onClick={() => setOPg(p => Math.min(totalPages(orders), p + 1))} disabled={oPg >= totalPages(orders)} className="px-3 py-1.5 text-xs text-gray-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40 transition-colors">Next</button>
+                    <button onClick={() => setOPg(p => Math.max(1, p - 1))} disabled={oPg === 1} className="px-3 py-1.5 text-xs text-gray-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40">Prev</button>
+                    <button onClick={() => setOPg(p => Math.min(totalPages(filteredOrders), p + 1))} disabled={oPg >= totalPages(filteredOrders)} className="px-3 py-1.5 text-xs text-gray-600 bg-slate-100 hover:bg-slate-200 rounded-lg disabled:opacity-40">Next</button>
                   </div>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════ SETTINGS ══════════════ */}
+          {active === "settings" && adminSettings && (
+            <div className="space-y-5 max-w-3xl">
+              <div className="bg-white border border-line rounded-2xl p-5 sm:p-6 space-y-4">
+                <h3 className="text-ink font-bold flex items-center gap-2"><CreditCard className="w-4 h-4 text-brand-500" /> Payment methods</h3>
+                {([
+                  ["onlineEnabled", "Online payment (Razorpay)", "UPI, cards, net banking and wallets. Money goes straight to your Razorpay account."],
+                  ["codEnabled", "Cash on delivery", "Customer pays the courier on delivery."],
+                ] as const).map(([k, title, sub]) => (
+                  <label key={k} className="flex items-start justify-between gap-4 p-4 rounded-xl border border-line cursor-pointer">
+                    <span><span className="block text-sm font-bold text-ink">{title}</span><span className="block text-xs text-slate-500 mt-0.5">{sub}</span></span>
+                    <input type="checkbox" checked={adminSettings[k]} onChange={e => saveSettings({ [k]: e.target.checked })} className="mt-1 w-5 h-5 shrink-0 accent-[#d6246e]" />
+                  </label>
+                ))}
+                <div className="p-4 rounded-xl border border-line">
+                  <label htmlFor="cod-fee" className="block text-sm font-bold text-ink">COD charge (₹)</label>
+                  <p className="text-xs text-slate-500 mt-0.5 mb-2">Extra amount added to cash-on-delivery orders to cover courier COD fees. 0 = free.</p>
+                  <div className="flex gap-2">
+                    <input id="cod-fee" type="number" min={0} value={codFeeDraft} onChange={e => setCodFeeDraft(e.target.value)}
+                      className="w-32 h-10 bg-white border border-line rounded-lg px-3 text-sm focus:outline-none focus:border-brand-400" />
+                    <button onClick={() => saveSettings({ codFee: Number(codFeeDraft) || 0 })} className="h-10 px-4 rounded-lg bg-ink text-white text-sm font-bold">Save</button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-white border border-line rounded-2xl p-5 sm:p-6 space-y-4 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-ink font-bold flex items-center gap-2"><Send className="w-4 h-4 text-sky-500" /> Telegram bot</h3>
+                  {tgStatus?.connected
+                    ? <span className="text-xs font-bold px-2.5 py-1 rounded-full text-emerald-700 bg-emerald-50">Connected · @{tgStatus.botUsername}</span>
+                    : <span className="text-xs font-bold px-2.5 py-1 rounded-full text-slate-600 bg-slate-100">Not connected</span>}
+                </div>
+                <p className="text-slate-600">Share a product to the bot to list it, get a message for every new order, and manage orders, products and settings from your phone.</p>
+
+                {!tgStatus?.connected ? (
+                  <div className="space-y-3">
+                    <ol className="list-decimal pl-5 space-y-1 text-slate-600">
+                      <li>In Telegram, open <b>@BotFather</b> → <b>/mybots</b> → your bot → <b>API Token</b> and copy it (or <b>/newbot</b> to make one).</li>
+                      <li>Paste it below and tap <b>Connect bot</b>. Add your chat ID if you know it — otherwise use the link that appears after connecting.</li>
+                    </ol>
+                    <div>
+                      <label htmlFor="tg-token" className="block text-xs font-semibold text-slate-600 mb-1.5">Bot token</label>
+                      <input id="tg-token" type="password" autoComplete="off" value={tgToken} onChange={e => setTgToken(e.target.value)} placeholder="123456789:AA…"
+                        className="w-full h-11 bg-white border border-line rounded-xl px-3 font-mono text-sm focus:outline-none focus:border-brand-400" />
+                    </div>
+                    <div>
+                      <label htmlFor="tg-chats" className="block text-xs font-semibold text-slate-600 mb-1.5">Your chat ID <span className="font-normal text-slate-400">(optional)</span></label>
+                      <input id="tg-chats" inputMode="numeric" value={tgChats} onChange={e => setTgChats(e.target.value)} placeholder="e.g. 7994450727"
+                        className="w-full h-11 bg-white border border-line rounded-xl px-3 text-sm focus:outline-none focus:border-brand-400" />
+                    </div>
+                    <button onClick={() => tgAction("connect")} disabled={!tgToken.trim() || !!tgBusy}
+                      className="h-11 px-5 rounded-xl bg-sky-500 hover:bg-sky-600 text-white text-sm font-bold disabled:opacity-50 flex items-center gap-2">
+                      <Send className="w-4 h-4" /> {tgBusy === "connect" ? "Connecting…" : "Connect bot"}
+                    </button>
+                    <p className="text-xs text-slate-500">The token is stored only on your server and is never shown again.</p>
+                  </div>
+                ) : (
+                  <div className="space-y-3">
+                    {tgStatus.connectLink && (
+                      <div className="rounded-xl bg-sky-50 border border-sky-200 p-3">
+                        <p className="font-semibold text-sky-900">Link a phone or group in one tap</p>
+                        <p className="text-xs text-sky-800 mt-0.5">Open this on the phone you want to control the store from, then press <b>Start</b>.</p>
+                        <a href={tgStatus.connectLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-2 h-10 px-4 rounded-lg bg-sky-500 text-white text-sm font-bold">
+                          <Send className="w-4 h-4" /> Open @{tgStatus.botUsername}
+                        </a>
+                      </div>
+                    )}
+                    <div>
+                      <label htmlFor="tg-chats2" className="block text-xs font-semibold text-slate-600 mb-1.5">Allowed chat IDs <span className="font-normal text-slate-400">— only these chats can use the bot</span></label>
+                      <div className="flex gap-2">
+                        <input id="tg-chats2" value={tgChats} onChange={e => setTgChats(e.target.value)} placeholder="No chats linked yet"
+                          className="flex-1 min-w-0 h-10 bg-white border border-line rounded-lg px-3 text-sm focus:outline-none focus:border-brand-400" />
+                        <button onClick={() => tgAction("save")} disabled={!!tgBusy} className="h-10 px-4 rounded-lg bg-ink text-white text-sm font-bold">Save</button>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button onClick={() => tgAction("test")} disabled={!!tgBusy} className="h-10 px-4 rounded-lg border border-line text-sm font-semibold text-slate-700 hover:bg-slate-50">{tgBusy === "test" ? "Sending…" : "Send test message"}</button>
+                      <button onClick={() => tgAction("disconnect")} disabled={!!tgBusy} className="h-10 px-4 rounded-lg border border-red-200 text-sm font-semibold text-red-700 hover:bg-red-50">Disconnect</button>
+                    </div>
+                    <p className="text-xs text-slate-500">New products from the bot start at <b>{tgStatus.defaultMargin}%</b> margin — change it in the bot with <code className="bg-slate-100 px-1 rounded">/margin 40</code>.</p>
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-white border border-line rounded-2xl p-5 sm:p-6 space-y-3 text-sm">
+                <h3 className="text-ink font-bold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-brand-500" /> Razorpay connection</h3>
+                <div className="flex flex-wrap gap-2">
+                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${adminSettings.razorpayMode === "live" ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50"}`}>
+                    {adminSettings.razorpayMode === "live" ? "Live mode — real payments" : "Test mode — no real money"}
+                  </span>
+                  <span className={`text-xs font-bold px-2.5 py-1 rounded-full ${adminSettings.webhookConfigured ? "text-emerald-700 bg-emerald-50" : "text-amber-700 bg-amber-50"}`}>
+                    Webhook {adminSettings.webhookConfigured ? "connected" : "not set up"}
+                  </span>
+                </div>
+                <ol className="list-decimal pl-5 space-y-1.5 text-slate-600">
+                  <li>In the Razorpay dashboard, open <b>Account & Settings → API Keys</b> and generate <b>Live</b> keys.</li>
+                  <li>In Vercel → your <b>backend</b> project → Settings → Environment Variables, set <code className="bg-slate-100 px-1 rounded">RAZORPAY_KEY</code> and <code className="bg-slate-100 px-1 rounded">RAZORPAY_SECRET</code>.</li>
+                  <li>In Razorpay → <b>Webhooks</b>, add this URL with events <b>payment.captured</b>, <b>order.paid</b> and <b>payment.failed</b>:
+                    <button onClick={() => { navigator.clipboard?.writeText(adminSettings.webhookUrl); toast.success("Webhook URL copied"); }}
+                      className="mt-1.5 flex items-center gap-2 w-full text-left font-mono text-xs bg-slate-100 rounded-lg px-3 py-2 break-all"><Copy className="w-3.5 h-3.5 shrink-0" /> {adminSettings.webhookUrl}</button>
+                  </li>
+                  <li>Copy the webhook secret Razorpay shows into <code className="bg-slate-100 px-1 rounded">RAZORPAY_WEBHOOK_SECRET</code> in Vercel, then redeploy.</li>
+                </ol>
+                <p className="text-xs text-slate-500">The webhook confirms orders even if a customer closes the page right after paying.</p>
               </div>
             </div>
           )}

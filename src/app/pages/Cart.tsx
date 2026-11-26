@@ -76,7 +76,7 @@ export default function Cart() {
             <div className="flex justify-between"><dt className="text-slate-600">Delivery</dt><dd className="font-semibold text-emerald-600">FREE</dd></div>
             <div className="flex justify-between pt-3 border-t border-line text-base"><dt className="font-bold">Order total</dt><dd className="font-extrabold">{inr(subtotal)}</dd></div>
           </dl>
-          <button onClick={() => navigate("/checkout")} className={`${btn.primary} w-full mt-4 hidden lg:flex`}>Continue</button>
+          <div className="hidden lg:block mt-4"><button onClick={() => navigate("/checkout")} className={`${btn.primary} w-full`}>Continue</button></div>
           <p className="flex items-center gap-1.5 text-xs text-slate-500 mt-3"><ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Safe & secure payments</p>
         </aside>
       </div>

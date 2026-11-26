@@ -6,6 +6,8 @@ import { useAppContext } from "../../context/AppContext";
 import type { Product } from "../../context/AppContext";
 import API from "../../api";
 import { Img, PriceBlock, RatingPill, EmptyState, btn, discountPct } from "../components/shop";
+import Seo from "../components/Seo";
+import { productTitle, productDescription, productJsonLd } from "../../lib/seoSchema.js";
 
 interface Review {
   _id: string;
@@ -62,6 +64,7 @@ export default function ProductDetails() {
   if (!product) {
     return (
       <div className="max-w-xl mx-auto px-4 py-12">
+        <Seo title="Product not found | sndropshipping" noindex />
         <EmptyState title="Product not found" body="It may have sold out or been removed."
           action={<Link to="/products" className={btn.primary}>Browse products</Link>} />
       </div>
@@ -109,6 +112,8 @@ export default function ProductDetails() {
 
   return (
     <div className="max-w-7xl mx-auto px-0 sm:px-6 pb-28 md:pb-12">
+      <Seo title={productTitle(product)} description={productDescription(product)} path={`/products/${product._id}`}
+        image={product.images?.[0]} type="product" jsonLd={productJsonLd(product)} />
       {/* Breadcrumb */}
       <nav className="hidden sm:flex items-center gap-1 text-xs text-slate-500 py-4">
         <Link to="/" className="hover:text-ink">Home</Link>

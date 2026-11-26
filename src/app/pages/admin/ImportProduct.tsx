@@ -36,6 +36,15 @@ const EMPTY: Draft = {
 const LIVE_SITE = (import.meta.env.VITE_SITE_URL as string | undefined) || "https://www.sndropshipping.com";
 const BOOKMARKLET_ORIGIN = /^(localhost|127\.0\.0\.1)$/.test(window.location.hostname) ? LIVE_SITE : window.location.origin;
 
+const isOwnStoreLink = (link: string) => {
+  try {
+    const h = new URL(link).hostname;
+    return h === window.location.hostname || /(^|\.)sndropshipping\.com$/.test(h) || h === new URL(LIVE_SITE).hostname;
+  } catch {
+    return false;
+  }
+};
+
 // Verified to return "Access Denied"/captcha to servers — these need the bookmarklet.
 const BLOCKING_SITES = [
   { host: "meesho.", name: "Meesho" },
@@ -101,7 +110,7 @@ export default function ImportProduct({ categories, onPublished }: { categories:
   const [notice, setNotice] = useState<{ kind: "warn" | "info"; text: string } | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [existing, setExisting] = useState<{ _id: string; title: string } | null>(null);
-  const [limits, setLimits] = useState({ min: 20, max: 30 });
+  const [limits, setLimits] = useState({ min: 20, max: 100 });
   const [publishing, setPublishing] = useState(false);
   const [published, setPublished] = useState<{ id: string; price: number; profit: number } | null>(null);
   const [newImg, setNewImg] = useState("");
@@ -132,6 +141,11 @@ export default function ImportProduct({ categories, onPublished }: { categories:
   };
 
   const runPreview = async (payload: Record<string, unknown>) => {
+    if (isOwnStoreLink(String(payload.url || ""))) {
+      setFetching(false);
+      setNotice({ kind: "warn", text: "That's a link to your own store. Open the supplier's product page (e.g. on Meesho) and click “Import to store” there — or paste the supplier's product link here." });
+      return;
+    }
     setFetching(true);
     setNotice(null);
     try {
@@ -390,19 +404,30 @@ export default function ImportProduct({ categories, onPublished }: { categories:
             <div>
               <div className="flex items-end justify-between">
                 <label className="text-sm font-bold text-ink" htmlFor="imp-margin">Your margin</label>
-                <span className="text-3xl font-extrabold text-brand-600 tabular-nums">{draft.marginPercent}%</span>
+                <span className="flex items-baseline gap-0.5">
+                  <input type="number" inputMode="numeric" min={limits.min} max={limits.max} value={draft.marginPercent} aria-label="Margin percent"
+                    onChange={(e) => set("marginPercent", Number(e.target.value))}
+                    onBlur={() => set("marginPercent", Math.min(limits.max, Math.max(limits.min, Math.round(draft.marginPercent) || limits.min)))}
+                    className="w-[4.5ch] text-right text-3xl font-extrabold [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none text-brand-600 tabular-nums bg-transparent border-b-2 border-dashed border-brand-200 focus:border-brand-500 focus:outline-none" />
+                  <span className="text-3xl font-extrabold text-brand-600">%</span>
+                </span>
               </div>
               <input id="imp-margin" type="range" min={limits.min} max={limits.max} step={1} value={draft.marginPercent}
                 onChange={(e) => set("marginPercent", Number(e.target.value))} className="w-full mt-3 accent-[#d6246e] h-2" />
               <div className="flex justify-between text-xs text-slate-500 mt-1"><span>{limits.min}%</span><span>{limits.max}%</span></div>
-              <div className="grid grid-cols-3 gap-2 mt-3">
-                {[limits.min, Math.round((limits.min + limits.max) / 2), limits.max].map((m, i) => (
+              <div className="grid grid-cols-5 gap-1.5 sm:gap-2 mt-3">
+                {[...new Set([limits.min, 30, 50, 75, limits.max])].filter((m) => m >= limits.min && m <= limits.max).map((m) => (
                   <button key={m} onClick={() => set("marginPercent", m)}
                     className={`h-11 rounded-xl border-2 text-sm font-bold transition-colors ${draft.marginPercent === m ? "border-brand-500 bg-brand-50 text-brand-700" : "border-line text-slate-700 hover:border-slate-300"}`}>
-                    {m}% <span className="hidden sm:inline font-medium text-slate-500">· {["Competitive", "Balanced", "Max profit"][i]}</span>
+                    {m}%
                   </button>
                 ))}
               </div>
+              {draft.marginPercent < limits.min || draft.marginPercent > limits.max ? (
+                <p className="text-xs font-semibold text-red-600 mt-2">Margin must be between {limits.min}% and {limits.max}%.</p>
+              ) : draft.marginPercent >= 60 && mrp > 0 && price > mrp ? (
+                <p className="text-xs text-amber-700 mt-2">Heads up: your price is above the MRP — customers may find it cheaper elsewhere.</p>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-3 gap-2 sm:gap-3">
