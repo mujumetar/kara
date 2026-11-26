@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import API from "../api";
+import { toast } from "sonner";
 
 export interface Product {
   _id: string;
@@ -7,6 +8,7 @@ export interface Product {
   title?: string;
   description: string;
   price: number;
+  mrp?: number | null;
   wholesalePrice?: number;
   category: string;
   subcategory?: string;
@@ -20,6 +22,21 @@ export interface Product {
   reviews?: any[];
 }
 
+export interface CartItem {
+  key?: string;
+  productId: string;
+  title: string;
+  price: number;
+  quantity: number;
+  image?: string;
+  size?: string;
+  color?: string;
+}
+
+export interface Variant { size?: string; color?: string }
+
+export const cartKey = (item: CartItem) => item.key || `${item.productId}||`;
+
 export interface User {
   _id: string;
   name: string;
@@ -32,14 +49,14 @@ export interface User {
 interface AppContextType {
   user: User | null;
   authLoading: boolean;
-  cart: any[];
+  cart: CartItem[];
   products: Product[];
   categories: any[];
   subcategories: any[];
   fetchProducts: (filters?: any) => Promise<void>;
-  addToCart: (product: any, quantity?: number) => Promise<void>;
-  removeFromCart: (productId: string) => Promise<void>;
-  updateQuantity: (productId: string, delta: number) => Promise<void>;
+  addToCart: (product: any, quantity?: number, variant?: Variant) => Promise<boolean>;
+  removeFromCart: (key: string) => Promise<void>;
+  updateQuantity: (key: string, delta: number) => Promise<void>;
   fetchUser: () => Promise<void>;
   fetchCart: () => Promise<void>;
   logout: () => void;
@@ -52,7 +69,7 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [cart, setCart] = useState<any[]>([]);
+  const [cart, setCart] = useState<CartItem[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<any[]>([]);
   const [isAuthModalOpen, setAuthModalOpen] = useState(false);
@@ -103,34 +120,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const addToCart = async (product: any, quantity: number = 1) => {
-    if (!user) { setAuthModalOpen(true); return; }
+  const addToCart = async (product: any, quantity: number = 1, variant: Variant = {}) => {
+    if (!user) { setAuthModalOpen(true); return false; }
     try {
-      const res = await API.post("/api/cart/add", { product, quantity });
+      const res = await API.post("/api/cart/add", {
+        product: { _id: product._id },
+        quantity,
+        size: variant.size || "",
+        color: variant.color || "",
+      });
       setCart(Array.isArray(res.data) ? res.data : []);
-    } catch (err) {
-      console.error("Add to cart failed", err);
+      toast.success("Added to cart", { description: product.name || product.title });
+      return true;
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || "Couldn't add to cart");
+      return false;
     }
   };
 
-  const removeFromCart = async (productId: string) => {
+  const removeFromCart = async (key: string) => {
+    const item = cart.find((c) => cartKey(c) === key);
     try {
-      const res = await API.delete("/api/cart/remove", { data: { productId } });
+      const res = await API.delete("/api/cart/remove", { data: item?.key ? { key } : { productId: item?.productId } });
       setCart(Array.isArray(res.data) ? res.data : []);
-    } catch (err) {
-      console.error("Remove from cart failed", err);
+    } catch {
+      toast.error("Couldn't remove item");
     }
   };
 
-  const updateQuantity = async (productId: string, delta: number) => {
-    const item = cart.find((p) => p.productId === productId || p._id === productId);
+  const updateQuantity = async (key: string, delta: number) => {
+    const item = cart.find((c) => cartKey(c) === key);
     if (!item) return;
-    const newQty = Math.max(1, item.quantity + delta);
+    const newQty = Math.max(1, Math.min(50, item.quantity + delta));
+    if (newQty === item.quantity) return;
     try {
-      const res = await API.put("/api/cart/update", { productId, quantity: newQty });
+      const res = await API.put("/api/cart/update", item.key ? { key, quantity: newQty } : { productId: item.productId, quantity: newQty });
       setCart(Array.isArray(res.data) ? res.data : []);
-    } catch (err) {
-      console.error("Update quantity failed", err);
+    } catch {
+      toast.error("Couldn't update quantity");
     }
   };
 

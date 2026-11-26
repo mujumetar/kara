@@ -1,164 +1,92 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { X, Eye, EyeOff } from "lucide-react";
+import { toast } from "sonner";
 import API from "../../api";
 import { useAppContext } from "../../context/AppContext";
-import { X, Package, Eye, EyeOff } from "lucide-react";
+import { Logo, btn, inputCls, labelCls } from "./shop";
 
 export default function AuthModal() {
   const { isAuthModalOpen, setAuthModalOpen, fetchUser } = useAppContext();
   const [isLogin, setIsLogin] = useState(true);
   const [form, setForm] = useState({ name: "", email: "", password: "", phone: "" });
   const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
+  const [show, setShow] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setAuthModalOpen(false);
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => { window.removeEventListener("keydown", onKey); document.body.style.overflow = ""; };
+  }, []);
 
   if (!isAuthModalOpen) return null;
 
-  const submit = async () => {
-    if (!form.email || !form.password) return alert("Please fill all required fields");
+  const submit = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!form.email || !form.password || (!isLogin && !form.name)) return toast.error("Please fill all required fields");
+    setLoading(true);
     try {
-      setLoading(true);
-      const url = isLogin ? "/api/login" : "/api/register";
-      const payload = isLogin
-        ? { email: form.email, password: form.password }
-        : { name: form.name, email: form.email, password: form.password, phone: form.phone };
-      const res = await API.post(url, payload);
-      if (isLogin) {
-        localStorage.setItem("token", res.data.token);
-        await fetchUser();
-        setAuthModalOpen(false);
-      } else {
-        alert("Account created! Please sign in.");
-        setIsLogin(true);
-        setForm({ ...form, password: "" });
+      if (!isLogin) {
+        await API.post("/api/register", { name: form.name, email: form.email, password: form.password, phone: form.phone });
       }
+      // Sign straight in after registering — no second step
+      const res = await API.post("/api/login", { email: form.email, password: form.password });
+      localStorage.setItem("token", res.data.token);
+      await fetchUser();
+      toast.success(isLogin ? "Welcome back!" : "Account created — welcome!");
+      setAuthModalOpen(false);
     } catch (err: any) {
-      alert(err.response?.data?.message || "Something went wrong");
+      toast.error(err.response?.data?.message || "Something went wrong");
     } finally {
       setLoading(false);
     }
   };
 
+  const field = (k: keyof typeof form, label: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}) => (
+    <div>
+      <label htmlFor={`auth-${k}`} className={labelCls}>{label}</label>
+      <input id={`auth-${k}`} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} className={inputCls} {...props} />
+    </div>
+  );
+
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className="relative w-full max-w-md">
-        {/* Close */}
-        <button
-          onClick={() => setAuthModalOpen(false)}
-          className="absolute -top-3 -right-3 z-10 w-8 h-8 bg-[#0e1420] border border-white/10 hover:border-white/20 rounded-xl flex items-center justify-center text-slate-400 hover:text-white transition-all"
-        >
-          <X className="w-4 h-4" />
+    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-ink/50 backdrop-blur-[2px]" onClick={() => setAuthModalOpen(false)}>
+      <form onSubmit={submit} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={isLogin ? "Sign in" : "Create account"}
+        className="relative w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 shadow-2xl max-h-[92vh] overflow-y-auto">
+        <button type="button" onClick={() => setAuthModalOpen(false)} aria-label="Close"
+          className="absolute top-4 right-4 w-9 h-9 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-100">
+          <X className="w-5 h-5" />
         </button>
+        <Logo />
+        <h2 className="mt-5 text-xl font-extrabold text-ink">{isLogin ? "Sign in to continue" : "Create your account"}</h2>
+        <p className="text-sm text-slate-500 mt-1">{isLogin ? "Track orders, save addresses and check out faster." : "It takes less than a minute."}</p>
 
-        <div className="bg-[#0e1420] border border-white/10 rounded-3xl p-8 shadow-2xl relative overflow-hidden">
-          {/* Glow effects */}
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-64 h-32 bg-orange-500/10 rounded-full blur-3xl pointer-events-none" />
-          <div className="absolute bottom-0 right-0 w-48 h-48 bg-blue-500/8 rounded-full blur-3xl pointer-events-none" />
-
-          {/* Logo */}
-          <div className="flex items-center justify-center gap-2.5 mb-8 relative z-10">
-            <div className="w-10 h-10 bg-orange-500 rounded-xl flex items-center justify-center">
-              <Package className="w-6 h-6 text-white" strokeWidth={2.5} />
-            </div>
-            <span className="text-white font-bold text-xl tracking-tight">
-              sn<span className="text-orange-500">dropshipping</span>
-            </span>
-          </div>
-
-          <p className="text-slate-400 text-sm text-center mb-6 relative z-10">
-            {isLogin ? "Welcome back! Sign in to continue." : "Create your free account today."}
-          </p>
-
-          {/* Toggle */}
-          <div className="flex bg-black/30 rounded-xl p-1 mb-6 border border-white/5 relative z-10">
-            <button
-              onClick={() => setIsLogin(true)}
-              className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all ${
-                isLogin ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20" : "text-slate-500 hover:text-white"
-              }`}
-            >
-              Sign In
-            </button>
-            <button
-              onClick={() => setIsLogin(false)}
-              className={`flex-1 py-2.5 rounded-lg text-sm font-semibold transition-all ${
-                !isLogin ? "bg-orange-500 text-white shadow-lg shadow-orange-500/20" : "text-slate-500 hover:text-white"
-              }`}
-            >
-              Register
-            </button>
-          </div>
-
-          <div className="space-y-4 relative z-10">
-            {!isLogin && (
-              <div>
-                <label className="block text-slate-500 text-xs font-semibold uppercase tracking-wider mb-1.5">Full Name</label>
-                <input
-                  className="w-full bg-black/30 border border-white/10 text-white placeholder:text-slate-600 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-orange-500/50 transition-colors"
-                  placeholder="John Doe"
-                  value={form.name}
-                  onChange={(e) => setForm({ ...form, name: e.target.value })}
-                />
-              </div>
-            )}
-
-            {!isLogin && (
-              <div>
-                <label className="block text-slate-500 text-xs font-semibold uppercase tracking-wider mb-1.5">Phone (optional)</label>
-                <input
-                  className="w-full bg-black/30 border border-white/10 text-white placeholder:text-slate-600 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-orange-500/50 transition-colors"
-                  placeholder="+91 98765 43210"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-slate-500 text-xs font-semibold uppercase tracking-wider mb-1.5">Email</label>
-              <input
-                className="w-full bg-black/30 border border-white/10 text-white placeholder:text-slate-600 rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-orange-500/50 transition-colors"
-                placeholder="you@email.com"
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                onKeyDown={(e) => e.key === "Enter" && submit()}
-              />
-            </div>
-
-            <div>
-              <label className="block text-slate-500 text-xs font-semibold uppercase tracking-wider mb-1.5">Password</label>
-              <div className="relative">
-                <input
-                  className="w-full bg-black/30 border border-white/10 text-white placeholder:text-slate-600 rounded-xl px-4 py-3 pr-12 text-sm focus:outline-none focus:border-orange-500/50 transition-colors"
-                  placeholder="••••••••"
-                  type={showPassword ? "text" : "password"}
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  onKeyDown={(e) => e.key === "Enter" && submit()}
-                />
-                <button
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
+        <div className="mt-5 space-y-3.5">
+          {!isLogin && field("name", "Full name", { placeholder: "Your name", autoComplete: "name" })}
+          {!isLogin && field("phone", "Mobile number (optional)", { placeholder: "10-digit mobile", inputMode: "tel", autoComplete: "tel" })}
+          {field("email", "Email", { type: "email", placeholder: "you@example.com", autoComplete: "email" })}
+          <div>
+            <label htmlFor="auth-password" className={labelCls}>Password</label>
+            <div className="relative">
+              <input id="auth-password" type={show ? "text" : "password"} value={form.password} placeholder="••••••••"
+                autoComplete={isLogin ? "current-password" : "new-password"}
+                onChange={(e) => setForm({ ...form, password: e.target.value })} className={`${inputCls} pr-11`} />
+              <button type="button" onClick={() => setShow(!show)} aria-label={show ? "Hide password" : "Show password"}
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700">
+                {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
-
-          <button
-            onClick={submit}
-            disabled={loading}
-            className="relative z-10 w-full mt-6 flex items-center justify-center gap-2 bg-orange-500 hover:bg-orange-400 text-white font-bold py-4 rounded-xl transition-all hover:shadow-xl hover:shadow-orange-500/25 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed text-sm"
-          >
-            {loading ? (
-              <>
-                <span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Processing...
-              </>
-            ) : isLogin ? "Sign In" : "Create Account"}
-          </button>
         </div>
-      </div>
+
+        <button type="submit" disabled={loading} className={`${btn.primary} w-full mt-6`}>
+          {loading ? "Please wait…" : isLogin ? "Sign in" : "Create account"}
+        </button>
+        <p className="text-sm text-slate-600 text-center mt-4">
+          {isLogin ? "New here? " : "Already have an account? "}
+          <button type="button" onClick={() => setIsLogin(!isLogin)} className="font-bold text-brand-600">{isLogin ? "Create an account" : "Sign in"}</button>
+        </p>
+      </form>
     </div>
   );
 }
